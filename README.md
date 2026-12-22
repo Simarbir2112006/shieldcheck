@@ -18,7 +18,7 @@ ShieldCheck runs every URL and email through four independent detection layers, 
 |---|---|---|
 | **URL Heuristics** | LightGBM classifier trained on PhishTank. 14 URL-level features, including domain entropy, typosquatting distance, HTTPS presence and subdomain count. | 30–45% |
 | **VirusTotal** | Checks against 90+ antivirus engines via the VT API. | 25–40% |
-| **Google Safe Browsing** | Reputation lookup against Google's threat database. | 10–15% |
+| **Cloudflare DNS** | Asks Cloudflare's security resolver whether it blocks the host as malware or phishing. No key needed. | 10–15% |
 | **LLM Analysis** | Gemini analyzes email text for urgency language, sender spoofing, credential harvesting, and impersonation signals. | 10–35% (when email provided) |
 
 Verdicts are returned as:
@@ -33,13 +33,13 @@ Verdicts are returned as:
 
 ```
 frontend/                    # Static site, no build step
-  index.html, styles.css, app.js
+  index.html, styles.css, app.js, theme.js (dark mode)
   vercel.json                # Security headers (strict CSP)
 backend/
   main.py                    # FastAPI app: validation, limits, /scan, CSV scan logger
   scanner.py                 # Score aggregation + calibration logic
   heuristics.py              # LightGBM features, inference, link owner
-  threat_intel.py            # VirusTotal + Google Safe Browsing clients
+  threat_intel.py            # VirusTotal + Cloudflare DNS clients
   llm_analysis.py            # Gemini API client
 model/lgbm_phish.pkl         # Trained LightGBM model
 tests/
@@ -49,7 +49,7 @@ tests/
 DESIGN.md                    # Colours, type and interface rules
 ```
 
-**Stack:** FastAPI · LightGBM · Google Gemini · VirusTotal API · Google Safe Browsing API · Vanilla JS · Deployed on Render + Vercel
+**Stack:** FastAPI · LightGBM · Google Gemini · VirusTotal API · Cloudflare DNS · Vanilla JS · Deployed on Render + Vercel
 
 ## Detection Pipeline: Design Decisions
 
@@ -57,18 +57,22 @@ These are the non-obvious decisions made during development and the reasoning be
 
 ### 1. Why four layers instead of just VirusTotal?
 
-VirusTotal and Google Safe Browsing have no data on fresh phishing campaigns. A brand-new domain registered this morning returns zero hits on both. This is the most dangerous case for small businesses, who are frequently targeted by campaigns that haven't hit threat intel feeds yet. The LightGBM heuristics layer and Gemini LLM layer operate entirely on the URL and email content itself, with no dependency on reputation databases. They catch what VT/SB miss.
+VirusTotal and Cloudflare have no data on fresh phishing campaigns. A brand-new domain registered this morning returns zero hits on both. This is the most dangerous case for small businesses, who are frequently targeted by campaigns that haven't hit threat intel feeds yet. The LightGBM heuristics layer and Gemini LLM layer operate entirely on the URL and email content itself, with no dependency on reputation databases. They catch what threat intel misses.
+
+### Why Cloudflare instead of the Google Safe Browsing API?
+
+The Google API needs a Google Cloud project and is limited to non-commercial use. Cloudflare's resolver needs no account. In a check on 22 December 2026 it blocked 49 of 60 sites sampled from the OpenPhish feed and none of 18 well-known legitimate sites. Google's own verdict is still used, because VirusTotal includes it in its report.
 
 ### 2. Calibration floor rules
 
 Explicit floor rules override the weighted score:
 
-**Confirmed reports:** a Safe Browsing match, or 3 or more VirusTotal engines, is always dangerous (75+). One or two engines is at least suspicious (40+). Without this, 5 engines out of 90 would average out to "safe".
+**Confirmed reports:** a Cloudflare block, a Google Safe Browsing verdict inside the VirusTotal report, or 3 or more VirusTotal engines, is always dangerous (75+). One or two engines is at least suspicious (40+). Without this, 5 engines out of 90 would average out to "safe".
 
 **Unfinished checks:** a check that did not answer is not a clean result. The score is floored at 40 when the message could not be read, when both reputation services are down, or when VirusTotal has no answer and the link itself looks bad. The response lists these checks in `unavailable`.
 
 **Floor 1: Heuristics + LLM agreement:**
-If `heuristics_score > 0.85` AND `llm_score > 0.70`, the score is floored at 70 regardless of VT/SB data. Both independent local layers agree this is high risk. A `detection_note` is added to the response: *"Flagged by local ML and LLM analysis. Threat intel has no data yet (possibly a new campaign)."*
+If `heuristics_score > 0.85` AND `llm_score > 0.70`, the score is floored at 70 regardless of threat intel data. Both independent local layers agree this is high risk. A `detection_note` is added to the response: *"Flagged by local ML and LLM analysis. Threat intel has no data yet (possibly a new campaign)."*
 
 **Floor 2: Strong LLM signal on email:**
 If email text is provided AND `llm_score > 0.85`, the score is floored at 40 regardless of URL reputation. When a user hands you an email for analysis and the LLM is highly confident it is phishing, a clean URL reputation is not sufficient to call it safe.
@@ -79,7 +83,7 @@ If email text is provided AND `llm_score > 0.85`, the score is floored at 40 reg
 
 When email text is provided and `llm_score > 0.60`, the layer weights shift:
 
-| Mode | Heuristics | VirusTotal | Safe Browsing | LLM |
+| Mode | Heuristics | VirusTotal | Cloudflare | LLM |
 |---|---|---|---|---|
 | URL only | 40% | 45% | 15% | n/a |
 | URL + email (LLM < 0.60) | 35% | 40% | 15% | 10% |
@@ -141,8 +145,8 @@ Response:
       "features": { "https_present": 0, "num_hyphens": 2 },
       "top_signals": ["https_present (raises risk, value=0)", "num_hyphens (raises risk, value=2)"]
     },
-    "virustotal": { "vt_malicious": 0, "vt_total": 90, "vt_cached": false },
-    "safe_browsing": { "sb_flagged": false, "sb_threat_type": null },
+    "virustotal": { "vt_malicious": 0, "vt_total": 90, "vt_cached": false, "vt_google_flagged": false },
+    "cloudflare": { "cf_blocked": false },
     "llm": {
       "llm_score": 0.95,
       "llm_signals": ["urgent_language", "credential_request", "impersonation"],
@@ -154,7 +158,7 @@ Response:
 
 ## Running Locally
 
-**Prerequisites:** Python 3.12+, API keys for VirusTotal, Google AI (Gemini), and Google Safe Browsing.
+**Prerequisites:** Python 3.12+, API keys for VirusTotal and Google AI (Gemini).
 
 ```bash
 git clone https://github.com/Simarbir2112006/shieldcheck.git
@@ -188,7 +192,6 @@ See `.env.example` for required keys:
 |---|---|
 | `VIRUSTOTAL_API_KEY` | [virustotal.com](https://www.virustotal.com) (free tier, 500 req/day) |
 | `GOOGLE_AI_STUDIO_KEY` | [aistudio.google.com](https://aistudio.google.com) (free tier) |
-| `SAFE_BROWSING_API_KEY` | [Google Cloud Console](https://console.cloud.google.com) (free) |
 
 ## Deployment
 

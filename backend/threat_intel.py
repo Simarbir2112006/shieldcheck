@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import ipaddress
 import logging
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from dotenv import load_dotenv
@@ -15,17 +17,16 @@ logger = logging.getLogger("shieldcheck")
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 VIRUSTOTAL_API_KEY = os.getenv("VIRUSTOTAL_API_KEY")
-SAFE_BROWSING_API_KEY = os.getenv("SAFE_BROWSING_API_KEY")
 
 VT_BASE_URL = "https://www.virustotal.com/api/v3"
-SAFE_BROWSING_URL = "https://safebrowsing.googleapis.com/v4/threatMatches:find"
+CLOUDFLARE_DNS_URL = "https://security.cloudflare-dns.com/dns-query"
 
 _POLL_ATTEMPTS = 3
 _POLL_DELAY_SECONDS = 2
 _REQUEST_TIMEOUT = 15.0
 
 
-def _vt_result(stats: dict[str, int], cached: bool) -> dict[str, Any]:
+def _vt_result(stats: dict[str, int], engines: dict[str, Any], cached: bool) -> dict[str, Any]:
     malicious = stats.get("malicious", 0)
     total = sum(stats.values())
     return {
@@ -33,6 +34,10 @@ def _vt_result(stats: dict[str, int], cached: bool) -> dict[str, Any]:
         "vt_malicious": malicious,
         "vt_total": total,
         "vt_cached": cached,
+        "vt_google_flagged": any(
+            name.startswith("Google Safe") and verdict.get("category") == "malicious"
+            for name, verdict in engines.items()
+        ),
     }
 
 
@@ -52,9 +57,13 @@ async def check_virustotal(url: str) -> dict[str, Any]:
             report_resp = await client.get(f"{VT_BASE_URL}/urls/{url_id}", headers=headers)
             if report_resp.status_code != 404:
                 report_resp.raise_for_status()
-                stats = report_resp.json()["data"]["attributes"]["last_analysis_stats"]
-                if sum(stats.values()):
-                    return _vt_result(stats, cached=True)
+                report = report_resp.json()["data"]["attributes"]
+                if sum(report["last_analysis_stats"].values()):
+                    return _vt_result(
+                        report["last_analysis_stats"],
+                        report.get("last_analysis_results", {}),
+                        cached=True,
+                    )
 
             submit_resp = await client.post(
                 f"{VT_BASE_URL}/urls",
@@ -78,7 +87,8 @@ async def check_virustotal(url: str) -> dict[str, Any]:
                     continue
                 break
 
-            return _vt_result(data["data"]["attributes"]["stats"], cached=False)
+            analysis = data["data"]["attributes"]
+            return _vt_result(analysis["stats"], analysis.get("results", {}), cached=False)
     except Exception as e:
         # Exception text can contain request details, so only its type is logged.
         logger.warning("VirusTotal check failed: %s", type(e).__name__)
@@ -90,39 +100,35 @@ async def check_virustotal(url: str) -> dict[str, Any]:
         }
 
 
-async def check_safe_browsing(url: str) -> dict[str, Any]:
+async def check_cloudflare(url: str) -> dict[str, Any]:
+    """
+    Cloudflare's security resolver answers 0.0.0.0 for hosts it blocks as malware
+    or phishing. It is free, needs no key, and only ever sees the host name.
+    """
     try:
-        if not SAFE_BROWSING_API_KEY:
-            raise RuntimeError("SAFE_BROWSING_API_KEY is not set")
-
-        body = {
-            "client": {"clientId": "shieldcheck", "clientVersion": "1.0"},
-            "threatInfo": {
-                "threatTypes": [
-                    "MALWARE",
-                    "SOCIAL_ENGINEERING",
-                    "UNWANTED_SOFTWARE",
-                    "POTENTIALLY_HARMFUL_APPLICATION",
-                ],
-                "platformTypes": ["ANY_PLATFORM"],
-                "threatEntryTypes": ["URL"],
-                "threatEntries": [{"url": url}],
-            },
-        }
-
+        host = (urlsplit(url).hostname or "").encode("idna").decode()
         async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT) as client:
-            resp = await client.post(
-                SAFE_BROWSING_URL,
-                headers={"x-goog-api-key": SAFE_BROWSING_API_KEY},
-                json=body,
+            resp = await client.get(
+                CLOUDFLARE_DNS_URL,
+                params={"name": host, "type": "A"},
+                headers={"accept": "application/dns-json"},
             )
             resp.raise_for_status()
             data = resp.json()
 
-        matches = data.get("matches", [])
-        if matches:
-            return {"sb_flagged": True, "sb_threat_type": matches[0].get("threatType")}
-        return {"sb_flagged": False, "sb_threat_type": None}
+        answers = [answer.get("data") for answer in data.get("Answer", [])]
+        # A bare IP address has no name to look up, so "no such name" says nothing about it.
+        if data["Status"] not in (0, 3) or _is_ip(host):
+            raise RuntimeError("no usable DNS answer")
+        return {"cf_blocked": "0.0.0.0" in answers}
     except Exception as e:
-        logger.warning("Safe Browsing check failed: %s", type(e).__name__)
-        return {"sb_flagged": False, "sb_threat_type": None, "sb_error": "unavailable"}
+        logger.warning("Cloudflare check failed: %s", type(e).__name__)
+        return {"cf_blocked": False, "cf_error": "unavailable"}
+
+
+def _is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False

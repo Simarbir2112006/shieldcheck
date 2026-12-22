@@ -17,8 +17,8 @@ import threat_intel  # noqa: E402
 
 VT_CLEAN = {"vt_score": 0.0, "vt_malicious": 0, "vt_total": 90, "vt_cached": True}
 VT_DOWN = {"vt_score": 0.0, "vt_malicious": 0, "vt_total": 0, "vt_error": "unavailable"}
-SB_CLEAN = {"sb_flagged": False, "sb_threat_type": None}
-SB_DOWN = {**SB_CLEAN, "sb_error": "unavailable"}
+CF_CLEAN = {"cf_blocked": False}
+CF_DOWN = {**CF_CLEAN, "cf_error": "unavailable"}
 LLM_CLEAN = {"llm_score": 0.0, "llm_signals": [], "llm_summary": "Fine."}
 LLM_DOWN = {**LLM_CLEAN, "llm_error": "unavailable"}
 
@@ -31,11 +31,11 @@ def isolated_state(monkeypatch, tmp_path):
 
 @pytest.fixture
 def layers(monkeypatch):
-    def set_layers(heur=0.01, vt=VT_CLEAN, sb=SB_CLEAN, llm=LLM_CLEAN):
+    def set_layers(heur=0.01, vt=VT_CLEAN, cf=CF_CLEAN, llm=LLM_CLEAN):
         predict = MagicMock(return_value={"score": heur, "features": {}, "top_signals": []})
         monkeypatch.setattr(heuristics, "predict", predict)
         monkeypatch.setattr(threat_intel, "check_virustotal", AsyncMock(return_value=vt))
-        monkeypatch.setattr(threat_intel, "check_safe_browsing", AsyncMock(return_value=sb))
+        monkeypatch.setattr(threat_intel, "check_cloudflare", AsyncMock(return_value=cf))
         monkeypatch.setattr(llm_analysis, "analyze", AsyncMock(return_value=llm))
 
     set_layers()
@@ -53,12 +53,13 @@ async def post(body, **kwargs):
     "layer_args, email, verdict",
     [
         ({}, None, "safe"),
-        ({"sb": {"sb_flagged": True, "sb_threat_type": "MALWARE"}}, None, "dangerous"),
+        ({"cf": {"cf_blocked": True}}, None, "dangerous"),
+        ({"vt": {**VT_CLEAN, "vt_malicious": 1, "vt_google_flagged": True}}, None, "dangerous"),
         ({"vt": {**VT_CLEAN, "vt_malicious": 5, "vt_score": 0.05}}, None, "dangerous"),
         ({"vt": {**VT_CLEAN, "vt_malicious": 1, "vt_score": 0.01}}, None, "suspicious"),
         ({"vt": VT_DOWN}, None, "safe"),
         ({"vt": VT_DOWN, "heur": 0.99}, None, "suspicious"),
-        ({"vt": VT_DOWN, "sb": SB_DOWN}, None, "suspicious"),
+        ({"vt": VT_DOWN, "cf": CF_DOWN}, None, "suspicious"),
         ({"llm": LLM_DOWN}, "Pay now", "suspicious"),
     ],
 )
@@ -127,7 +128,6 @@ async def test_log_drops_query_and_credentials(layers):
 
 @pytest.mark.asyncio
 async def test_api_keys_never_reach_the_response(monkeypatch):
-    monkeypatch.setattr(threat_intel, "SAFE_BROWSING_API_KEY", "SECRETKEY")
     monkeypatch.setattr(threat_intel, "VIRUSTOTAL_API_KEY", "SECRETKEY")
 
     def refuse(request):
@@ -141,11 +141,11 @@ async def test_api_keys_never_reach_the_response(monkeypatch):
         lambda **kw: real_client(transport=httpx.MockTransport(refuse), **kw),
     )
     results = [
-        await threat_intel.check_safe_browsing("https://example.com"),
+        await threat_intel.check_cloudflare("https://example.com"),
         await threat_intel.check_virustotal("https://example.com"),
     ]
     assert "SECRETKEY" not in str(results)
-    assert results[0]["sb_error"] == results[1]["vt_error"] == "unavailable"
+    assert results[0]["cf_error"] == results[1]["vt_error"] == "unavailable"
 
 
 @pytest.mark.asyncio
@@ -161,7 +161,8 @@ async def test_virustotal_prefers_the_existing_report(monkeypatch, known):
         if "/analyses/" in request.url.path:
             body = {"data": {"attributes": {"status": "completed", "stats": stats}}}
             return httpx.Response(200, json=body, request=request)
-        body = {"data": {"attributes": {"last_analysis_stats": stats}}}
+        engines = {"Google Safebrowsing": {"category": "malicious"}}
+        body = {"data": {"attributes": {"last_analysis_stats": stats, "last_analysis_results": engines}}}
         return httpx.Response(200 if known else 404, json=body, request=request)
 
     real_client = httpx.AsyncClient
@@ -173,7 +174,33 @@ async def test_virustotal_prefers_the_existing_report(monkeypatch, known):
     )
     result = await threat_intel.check_virustotal("https://example.com")
     assert (result["vt_malicious"], result["vt_total"]) == (5, 90)
+    assert result["vt_google_flagged"] is known
     assert calls == (["GET"] if known else ["GET", "POST", "GET"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "url, dns, expected",
+    [
+        ("https://a.com/x", {"Status": 0, "Answer": [{"data": "0.0.0.0"}]}, {"cf_blocked": True}),
+        ("https://a.com/x", {"Status": 0, "Answer": [{"data": "1.2.3.4"}]}, {"cf_blocked": False}),
+        ("https://a.com/x", {"Status": 3}, {"cf_blocked": False}),
+        ("https://a.com/x", {"Status": 2}, CF_DOWN),
+        ("http://1.2.3.4/x", {"Status": 3}, CF_DOWN),
+    ],
+)
+async def test_cloudflare_answers(monkeypatch, url, dns, expected):
+    def reply(request):
+        assert "/x" not in str(request.url)  # only the host name is shared
+        return httpx.Response(200, json=dns, request=request)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        threat_intel.httpx,
+        "AsyncClient",
+        lambda **kw: real_client(transport=httpx.MockTransport(reply), **kw),
+    )
+    assert await threat_intel.check_cloudflare(url) == expected
 
 
 def test_llm_output_is_validated():

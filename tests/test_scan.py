@@ -33,7 +33,7 @@ async def test_scan_safe_url():
 @pytest.mark.asyncio
 async def test_scan_dangerous_url(monkeypatch):
     # This URL is a synthetic example that was never actually deployed or
-    # crawled, so real VirusTotal/Safe Browsing lookups correctly return "no
+    # crawled, so real VirusTotal/Cloudflare lookups correctly return "no
     # data" for it rather than "malicious" -- and heuristics alone are capped
     # at 40% of the score, so no URL can hit the "dangerous" band on
     # heuristics alone. Mock the threat-intel layer to simulate a URL that
@@ -46,8 +46,8 @@ async def test_scan_dangerous_url(monkeypatch):
     )
     monkeypatch.setattr(
         threat_intel,
-        "check_safe_browsing",
-        AsyncMock(return_value={"sb_flagged": True, "sb_threat_type": "SOCIAL_ENGINEERING"}),
+        "check_cloudflare",
+        AsyncMock(return_value={"cf_blocked": True}),
     )
 
     async with httpx.AsyncClient(
@@ -92,8 +92,8 @@ async def test_scan_local_agreement_floors_score(monkeypatch):
     )
     monkeypatch.setattr(
         threat_intel,
-        "check_safe_browsing",
-        AsyncMock(return_value={"sb_flagged": False, "sb_threat_type": None}),
+        "check_cloudflare",
+        AsyncMock(return_value={"cf_blocked": False}),
     )
 
     async with httpx.AsyncClient(
@@ -141,8 +141,8 @@ async def test_scan_strong_llm_signal_floors_score_on_clean_url(monkeypatch):
     )
     monkeypatch.setattr(
         threat_intel,
-        "check_safe_browsing",
-        AsyncMock(return_value={"sb_flagged": False, "sb_threat_type": None}),
+        "check_cloudflare",
+        AsyncMock(return_value={"cf_blocked": False}),
     )
 
     async with httpx.AsyncClient(
@@ -178,8 +178,8 @@ async def test_scan_logger_writes_csv(monkeypatch):
     )
     monkeypatch.setattr(
         threat_intel,
-        "check_safe_browsing",
-        AsyncMock(return_value={"sb_flagged": True, "sb_threat_type": "SOCIAL_ENGINEERING"}),
+        "check_cloudflare",
+        AsyncMock(return_value={"cf_blocked": True}),
     )
 
     async with httpx.AsyncClient(

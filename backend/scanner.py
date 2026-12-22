@@ -22,42 +22,42 @@ async def scan(url: str, email_text: str | None = None) -> dict[str, Any]:
     tasks = [
         loop.run_in_executor(None, heuristics.predict, url),
         threat_intel.check_virustotal(url),
-        threat_intel.check_safe_browsing(url),
+        threat_intel.check_cloudflare(url),
     ]
     if email_text:
         tasks.append(llm_analysis.analyze(email_text))
 
     results = await asyncio.gather(*tasks)
-    heuristics_result, vt_result, sb_result = results[0], results[1], results[2]
+    heuristics_result, vt_result, cf_result = results[0], results[1], results[2]
     llm_result = results[3] if email_text else None
 
     heuristics_score = heuristics_result["score"]
     vt_score = vt_result["vt_score"]
-    sb_flagged = sb_result["sb_flagged"]
+    cf_blocked = cf_result["cf_blocked"]
     llm_score = llm_result["llm_score"] if llm_result else 0.0
 
     if email_text and llm_score > 0.60:
         # Strong LLM signal on user-supplied email content is more
-        # trustworthy here than VT/SB, which have no data on fresh
+        # trustworthy here than threat intel, which have no data on fresh
         # campaigns -- weight the semantic analysis more heavily.
         score = (
             heuristics_score * 0.30
             + vt_score * 0.25
-            + (1.0 if sb_flagged else 0.0) * 0.10
+            + (1.0 if cf_blocked else 0.0) * 0.10
             + llm_score * 0.35
         ) * 100
     elif email_text:
         score = (
             heuristics_score * 0.35
             + vt_score * 0.40
-            + (1.0 if sb_flagged else 0.0) * 0.15
+            + (1.0 if cf_blocked else 0.0) * 0.15
             + llm_score * 0.10
         ) * 100
     else:
         score = (
             heuristics_score * 0.40
             + vt_score * 0.45
-            + (1.0 if sb_flagged else 0.0) * 0.15
+            + (1.0 if cf_blocked else 0.0) * 0.15
         ) * 100
 
     detection_note = None
@@ -74,7 +74,7 @@ async def scan(url: str, email_text: str | None = None) -> dict[str, Any]:
 
     # If both local detection layers strongly agree it's phishing, floor the
     # score at 70 so it's at minimum "suspicious" even without threat intel
-    # confirmation. VT/SB data can still push it above 75 into "dangerous".
+    # confirmation. Threat intel data can still push it above 75 into "dangerous".
     # This takes priority over the LLM-alone floor above when both fire.
     if heuristics_score > 0.85 and llm_score > 0.70 and score < 70.0:
         score = 70.0
@@ -86,7 +86,7 @@ async def scan(url: str, email_text: str | None = None) -> dict[str, Any]:
     # Confirmed reports outrank the weighted average: 5 of 90 engines is a
     # tiny ratio but strong evidence.
     vt_malicious = vt_result["vt_malicious"]
-    if (sb_flagged or vt_malicious >= 3) and score < 75.0:
+    if (cf_blocked or vt_result.get("vt_google_flagged") or vt_malicious >= 3) and score < 75.0:
         score = 75.0
         detection_note = "This link is already on a list of known threats."
     elif vt_malicious and score < 40.0:
@@ -96,8 +96,8 @@ async def scan(url: str, email_text: str | None = None) -> dict[str, Any]:
     unavailable = []
     if vt_result["vt_total"] == 0:
         unavailable.append("virustotal")
-    if "sb_error" in sb_result:
-        unavailable.append("safe_browsing")
+    if "cf_error" in cf_result:
+        unavailable.append("cloudflare")
     if llm_result and "llm_error" in llm_result:
         unavailable.append("llm")
 
@@ -106,7 +106,7 @@ async def scan(url: str, email_text: str | None = None) -> dict[str, Any]:
     if score < 40.0 and (
         "llm" in unavailable
         or ("virustotal" in unavailable and heuristics_score > 0.85)
-        or {"virustotal", "safe_browsing"} <= set(unavailable)
+        or {"virustotal", "cloudflare"} <= set(unavailable)
     ):
         score = 40.0
         detection_note = "Some checks could not finish, so we can't call this safe."
@@ -123,7 +123,7 @@ async def scan(url: str, email_text: str | None = None) -> dict[str, Any]:
         "signals": {
             "heuristics": heuristics_result,
             "virustotal": vt_result,
-            "safe_browsing": sb_result,
+            "cloudflare": cf_result,
             "llm": llm_result,
         },
     }

@@ -14,13 +14,6 @@ const VERDICTS = {
   dangerous: ['Do not open it', 'Do not reply, pay or enter any details. Delete the message.'],
 };
 
-const THREATS = {
-  MALWARE: 'harmful software',
-  SOCIAL_ENGINEERING: 'phishing',
-  UNWANTED_SOFTWARE: 'unwanted software',
-  POTENTIALLY_HARMFUL_APPLICATION: 'a harmful app',
-};
-
 // Feature name: [plain-English reason, whether the measured value supports saying it].
 const LINK_REASONS = {
   url_length: ['a long address', (v) => v > 60],
@@ -92,16 +85,16 @@ function showAnatomy(rawUrl, owner) {
 }
 
 function describeEvidence({ signals }) {
-  const { virustotal: vt, safe_browsing: sb, heuristics: shape, llm } = signals;
+  const { virustotal: vt, cloudflare: cf, heuristics: shape, llm } = signals;
   const rows = [];
 
   if (!vt.vt_total) rows.push(['VirusTotal', 'No answer for this link yet.']);
-  else if (vt.vt_malicious) rows.push(['VirusTotal', `${vt.vt_malicious} of ${vt.vt_total} security engines report this link.`, true]);
+  else if (vt.vt_malicious) rows.push(['VirusTotal', `${vt.vt_malicious} of ${vt.vt_total} security engines report this link${vt.vt_google_flagged ? ', including Google Safe Browsing' : ''}.`, true]);
   else rows.push(['VirusTotal', `None of ${vt.vt_total} security engines report this link.`]);
 
-  if (sb.sb_error) rows.push(['Google Safe Browsing', 'Could not be reached.']);
-  else if (sb.sb_flagged) rows.push(['Google Safe Browsing', `Listed for ${THREATS[sb.sb_threat_type] || 'being dangerous'}.`, true]);
-  else rows.push(['Google Safe Browsing', "Not on Google's list of dangerous sites."]);
+  if (cf.cf_error) rows.push(['Cloudflare', 'No answer for this link.']);
+  else if (cf.cf_blocked) rows.push(['Cloudflare', 'Blocks this site as harmful.', true]);
+  else rows.push(['Cloudflare', 'Does not block this site.']);
 
   if (shape.score > 0.5) {
     const reasons = shape.top_signals
