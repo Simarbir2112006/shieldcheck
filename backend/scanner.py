@@ -115,6 +115,7 @@ async def scan(url: str, email_text: str | None = None) -> dict[str, Any]:
 
     result = {
         "url": url,
+        "owner": heuristics.link_owner(url),
         "score": score,
         "verdict": verdict,
         "verdict_message": verdict_message,

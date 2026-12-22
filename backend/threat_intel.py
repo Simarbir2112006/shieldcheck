@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import os
 from pathlib import Path
@@ -24,13 +25,21 @@ _POLL_DELAY_SECONDS = 2
 _REQUEST_TIMEOUT = 15.0
 
 
+def _vt_result(stats: dict[str, int], cached: bool) -> dict[str, Any]:
+    malicious = stats.get("malicious", 0)
+    total = sum(stats.values())
+    return {
+        "vt_score": (malicious + stats.get("suspicious", 0)) / total if total else 0.0,
+        "vt_malicious": malicious,
+        "vt_total": total,
+        "vt_cached": cached,
+    }
+
+
 async def check_virustotal(url: str) -> dict[str, Any]:
     """
-    Note: the analysis ID used to poll GET /analyses/{id} is the opaque id
-    VirusTotal returns in the POST /urls response body (data.id) — it is
-    NOT the base64-encoded URL. (The base64-encoded URL is a *different*
-    identifier, used only for the separate GET /urls/{id} endpoint, which
-    looks up a URL object's last known scan rather than a fresh analysis.)
+    Uses VirusTotal's existing report when there is one. A fresh analysis takes
+    longer than a visitor will wait, so it is only requested for unseen links.
     """
     try:
         if not VIRUSTOTAL_API_KEY:
@@ -39,6 +48,14 @@ async def check_virustotal(url: str) -> dict[str, Any]:
         headers = {"x-apikey": VIRUSTOTAL_API_KEY}
 
         async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT) as client:
+            url_id = base64.urlsafe_b64encode(url.encode()).decode().rstrip("=")
+            report_resp = await client.get(f"{VT_BASE_URL}/urls/{url_id}", headers=headers)
+            if report_resp.status_code != 404:
+                report_resp.raise_for_status()
+                stats = report_resp.json()["data"]["attributes"]["last_analysis_stats"]
+                if sum(stats.values()):
+                    return _vt_result(stats, cached=True)
+
             submit_resp = await client.post(
                 f"{VT_BASE_URL}/urls",
                 headers=headers,
@@ -47,7 +64,6 @@ async def check_virustotal(url: str) -> dict[str, Any]:
             submit_resp.raise_for_status()
             analysis_id = submit_resp.json()["data"]["id"]
 
-            vt_cached = False
             data = None
             for attempt in range(_POLL_ATTEMPTS):
                 analysis_resp = await client.get(
@@ -60,21 +76,9 @@ async def check_virustotal(url: str) -> dict[str, Any]:
                 if status != "completed" and attempt < _POLL_ATTEMPTS - 1:
                     await asyncio.sleep(_POLL_DELAY_SECONDS)
                     continue
-                vt_cached = status == "completed"
                 break
 
-            stats = data["data"]["attributes"]["stats"]
-            malicious = stats.get("malicious", 0)
-            suspicious = stats.get("suspicious", 0)
-            total = sum(stats.values())
-            vt_score = (malicious + suspicious) / total if total else 0.0
-
-            return {
-                "vt_score": vt_score,
-                "vt_malicious": malicious,
-                "vt_total": total,
-                "vt_cached": vt_cached,
-            }
+            return _vt_result(data["data"]["attributes"]["stats"], cached=False)
     except Exception as e:
         # Exception text can contain request details, so only its type is logged.
         logger.warning("VirusTotal check failed: %s", type(e).__name__)

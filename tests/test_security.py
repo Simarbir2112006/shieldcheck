@@ -148,6 +148,34 @@ async def test_api_keys_never_reach_the_response(monkeypatch):
     assert results[0]["sb_error"] == results[1]["vt_error"] == "unavailable"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("known", [True, False])
+async def test_virustotal_prefers_the_existing_report(monkeypatch, known):
+    stats = {"malicious": 5, "suspicious": 1, "harmless": 84, "undetected": 0}
+    calls = []
+
+    def reply(request):
+        calls.append(request.method)
+        if request.method == "POST":
+            return httpx.Response(200, json={"data": {"id": "a1"}}, request=request)
+        if "/analyses/" in request.url.path:
+            body = {"data": {"attributes": {"status": "completed", "stats": stats}}}
+            return httpx.Response(200, json=body, request=request)
+        body = {"data": {"attributes": {"last_analysis_stats": stats}}}
+        return httpx.Response(200 if known else 404, json=body, request=request)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(threat_intel, "VIRUSTOTAL_API_KEY", "k")
+    monkeypatch.setattr(
+        threat_intel.httpx,
+        "AsyncClient",
+        lambda **kw: real_client(transport=httpx.MockTransport(reply), **kw),
+    )
+    result = await threat_intel.check_virustotal("https://example.com")
+    assert (result["vt_malicious"], result["vt_total"]) == (5, 90)
+    assert calls == (["GET"] if known else ["GET", "POST", "GET"])
+
+
 def test_llm_output_is_validated():
     parsed = llm_analysis._parse_response(
         '{"llm_score": 0.9, "llm_signals": ["impersonation", "=cmd()"], "llm_summary": "x"}'
@@ -162,3 +190,16 @@ def test_llm_output_is_validated():
 
 def test_credentials_in_url_do_not_hide_the_host():
     assert heuristics.extract_features("http://google.com:x@1.2.3.4/")["has_ip_address"] == 1
+
+
+@pytest.mark.parametrize(
+    "url, owner",
+    [
+        ("https://hdfcbank.com.kyc-verify.top/login", "kyc-verify.top"),
+        ("https://www.onlinesbi.co.in/", "onlinesbi.co.in"),
+        ("https://fake-bank.vercel.app/", "fake-bank.vercel.app"),
+        ("http://google.com@1.2.3.4/", "1.2.3.4"),
+    ],
+)
+def test_link_owner(url, owner):
+    assert heuristics.link_owner(url) == owner

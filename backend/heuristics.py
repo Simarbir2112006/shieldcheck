@@ -224,6 +224,15 @@ def extract_features(url: str) -> dict[str, float]:
     return features
 
 
+def link_owner(url: str) -> str:
+    """The part of the address someone had to register, e.g. evil.top in hdfcbank.com.evil.top."""
+    # Private suffixes count, so shop.vercel.app belongs to "shop" and not to Vercel.
+    ext = tldextract.extract(url, include_psl_private_domains=True)
+    if ext.domain and ext.suffix:
+        return f"{ext.domain}.{ext.suffix}"
+    return urlparse(url).hostname or ""
+
+
 def _load_phishing_urls(max_samples: int | None = 6000, random_state: int = 42) -> list[str]:
     if not PHISHTANK_CSV.exists():
         raise FileNotFoundError(
