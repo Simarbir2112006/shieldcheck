@@ -10,7 +10,7 @@ import threat_intel
 
 def _verdict_for(score: float) -> tuple[str, str]:
     if score < 40:
-        return "safe", "Looks clean. No signals detected."
+        return "safe", "No strong warning signs found."
     if score < 75:
         return "suspicious", "Proceed with caution. Verify before clicking."
     return "dangerous", "High risk. Do not open. Report this."
@@ -83,6 +83,34 @@ async def scan(url: str, email_text: str | None = None) -> dict[str, Any]:
             "data yet (possibly a new campaign)."
         )
 
+    # Confirmed reports outrank the weighted average: 5 of 90 engines is a
+    # tiny ratio but strong evidence.
+    vt_malicious = vt_result["vt_malicious"]
+    if (sb_flagged or vt_malicious >= 3) and score < 75.0:
+        score = 75.0
+        detection_note = "This link is already on a list of known threats."
+    elif vt_malicious and score < 40.0:
+        score = 40.0
+        detection_note = "At least one security engine has reported this link."
+
+    unavailable = []
+    if vt_result["vt_total"] == 0:
+        unavailable.append("virustotal")
+    if "sb_error" in sb_result:
+        unavailable.append("safe_browsing")
+    if llm_result and "llm_error" in llm_result:
+        unavailable.append("llm")
+
+    # A check that did not answer is not a clean result, so it can't yield "safe"
+    # when the message went unread, the link looks bad, or nobody could vouch for it.
+    if score < 40.0 and (
+        "llm" in unavailable
+        or ("virustotal" in unavailable and heuristics_score > 0.85)
+        or {"virustotal", "safe_browsing"} <= set(unavailable)
+    ):
+        score = 40.0
+        detection_note = "Some checks could not finish, so we can't call this safe."
+
     verdict, verdict_message = _verdict_for(score)
 
     result = {
@@ -90,6 +118,7 @@ async def scan(url: str, email_text: str | None = None) -> dict[str, Any]:
         "score": score,
         "verdict": verdict,
         "verdict_message": verdict_message,
+        "unavailable": unavailable,
         "signals": {
             "heuristics": heuristics_result,
             "virustotal": vt_result,

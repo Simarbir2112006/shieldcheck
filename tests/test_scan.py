@@ -14,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 import heuristics  # noqa: E402
 import llm_analysis  # noqa: E402
 import threat_intel  # noqa: E402
-from main import app, SCAN_LOG_PATH  # noqa: E402
+import main  # noqa: E402
+from main import app  # noqa: E402
 
 
 @pytest.mark.asyncio
@@ -161,17 +162,15 @@ async def test_scan_strong_llm_signal_floors_score_on_clean_url(monkeypatch):
     assert data["verdict"] != "safe"
 
 
-@pytest.fixture
-def clean_scan_log():
-    if SCAN_LOG_PATH.exists():
-        SCAN_LOG_PATH.unlink()
-    yield
-    if SCAN_LOG_PATH.exists():
-        SCAN_LOG_PATH.unlink()
+@pytest.fixture(autouse=True)
+def isolated_state(monkeypatch, tmp_path):
+    """Keep tests away from the real scan log and from each other's rate limits."""
+    monkeypatch.setattr(main, "SCAN_LOG_PATH", tmp_path / "scan_log.csv")
+    main._scan_times.clear()
 
 
 @pytest.mark.asyncio
-async def test_scan_logger_writes_csv(monkeypatch, clean_scan_log):
+async def test_scan_logger_writes_csv(monkeypatch):
     monkeypatch.setattr(
         threat_intel,
         "check_virustotal",
@@ -193,8 +192,8 @@ async def test_scan_logger_writes_csv(monkeypatch, clean_scan_log):
     assert resp.status_code == 200
     data = resp.json()
 
-    assert SCAN_LOG_PATH.exists()
-    with open(SCAN_LOG_PATH, newline="") as f:
+    assert main.SCAN_LOG_PATH.exists()
+    with open(main.SCAN_LOG_PATH, newline="") as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == 1
     assert rows[0]["verdict"] == data["verdict"]

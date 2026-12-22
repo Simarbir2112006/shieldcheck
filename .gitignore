@@ -5,6 +5,8 @@
 
 # Claude Code
 .claude/
+.agents/
+.hallmark/
 CLAUDE.md
 .claudeignore
 *.claude

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from pathlib import Path
 from typing import Any
 
 import httpx
 from dotenv import load_dotenv
+
+logger = logging.getLogger("shieldcheck")
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
@@ -54,7 +57,7 @@ async def check_virustotal(url: str) -> dict[str, Any]:
                 analysis_resp.raise_for_status()
                 data = analysis_resp.json()
                 status = data["data"]["attributes"]["status"]
-                if status == "queued" and attempt < _POLL_ATTEMPTS - 1:
+                if status != "completed" and attempt < _POLL_ATTEMPTS - 1:
                     await asyncio.sleep(_POLL_DELAY_SECONDS)
                     continue
                 vt_cached = status == "completed"
@@ -73,11 +76,13 @@ async def check_virustotal(url: str) -> dict[str, Any]:
                 "vt_cached": vt_cached,
             }
     except Exception as e:
+        # Exception text can contain request details, so only its type is logged.
+        logger.warning("VirusTotal check failed: %s", type(e).__name__)
         return {
             "vt_score": 0.0,
             "vt_malicious": 0,
             "vt_total": 0,
-            "vt_error": str(e),
+            "vt_error": "unavailable",
         }
 
 
@@ -104,7 +109,7 @@ async def check_safe_browsing(url: str) -> dict[str, Any]:
         async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT) as client:
             resp = await client.post(
                 SAFE_BROWSING_URL,
-                params={"key": SAFE_BROWSING_API_KEY},
+                headers={"x-goog-api-key": SAFE_BROWSING_API_KEY},
                 json=body,
             )
             resp.raise_for_status()
@@ -115,4 +120,5 @@ async def check_safe_browsing(url: str) -> dict[str, Any]:
             return {"sb_flagged": True, "sb_threat_type": matches[0].get("threatType")}
         return {"sb_flagged": False, "sb_threat_type": None}
     except Exception as e:
-        return {"sb_flagged": False, "sb_error": str(e)}
+        logger.warning("Safe Browsing check failed: %s", type(e).__name__)
+        return {"sb_flagged": False, "sb_threat_type": None, "sb_error": "unavailable"}

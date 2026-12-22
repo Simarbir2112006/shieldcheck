@@ -193,7 +193,7 @@ def extract_features(url: str) -> dict[str, float]:
         url_for_parse = url
 
     parsed = urlparse(url_for_parse)
-    host = parsed.netloc.split(":")[0].split("@")[-1]
+    host = parsed.hostname or ""
     ext = tldextract.extract(url_for_parse)
 
     domain_label = ext.domain or host
