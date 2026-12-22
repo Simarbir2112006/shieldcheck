@@ -8,6 +8,7 @@
 }
 
 :root {
+  color-scheme: light;
   --font: 'Anek Latin', system-ui, sans-serif;
 
   --surface-0: #f4f5f7;
@@ -19,10 +20,12 @@
   --hairline: #dde0e6;
   --control: #7d8493;
   --marker: #ffdf3d;
+  --on-marker: #14171f; /* same in both themes, also on --caution */
 
   --safe: #0f6b4a;
   --caution: #ffb627;
   --danger: #b3202c;
+  --danger-text: #b3202c;
   --on-signal: #ffffff;
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -32,6 +35,19 @@
 
   --radius-control: 10px;
   --radius-panel: 16px;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface-0: #0e121b;
+  --surface-1: #171c28;
+  --text-1: #eceef3;
+  --text-1-hover: #cbd0dc;
+  --text-2: #a5adbd;
+  --text-3: #7d8596; /* large text only */
+  --hairline: #2b3242;
+  --control: #6f7789;
+  --danger-text: #ff8f8f;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -55,10 +71,14 @@ a:hover { text-decoration-thickness: 2px; }
 
 .bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; column-gap: 24px; padding-block: 16px; }
 .bar a { display: inline-flex; align-items: center; min-height: 44px; }
-.bar nav { display: flex; gap: 24px; font-size: 1rem; }
+.bar nav { display: flex; gap: 24px; margin-left: auto; font-size: 1rem; }
 .bar nav a { text-decoration: none; }
 .bar nav a:hover { text-decoration: underline; }
 .wordmark { gap: 8px; font-size: 1.25rem; font-weight: 500; text-decoration: none; }
+.theme { display: grid; place-items: center; width: 44px; min-height: 44px; margin-right: -8px; padding: 0; background: none; color: inherit; }
+.theme:hover { background: none; }
+@media (hover: hover) { .theme:hover { background: var(--hairline); } }
+:root:not([data-theme="dark"]) .sun, [data-theme="dark"] .moon { display: none; }
 
 .hero { padding-block: clamp(24px, 5vw, 56px) 32px; }
 h1 { font-size: clamp(2.5rem, 6vw, 4.5rem); line-height: 1; }
@@ -78,12 +98,12 @@ textarea { field-sizing: content; max-height: 240px; resize: vertical; }
 ::placeholder { color: var(--text-2); opacity: 1; }
 input:hover, textarea:hover { border-color: var(--text-1); }
 input:focus-visible, textarea:focus-visible { outline-offset: 0; border-radius: var(--radius-control); }
-input[aria-invalid="true"] { border-color: var(--danger); }
+input[aria-invalid="true"] { border-color: var(--danger-text); }
 button {
   padding: 12px 28px;
   border: 0;
   background: var(--text-1);
-  color: var(--on-signal);
+  color: var(--surface-1);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -93,7 +113,7 @@ button:hover { background: var(--text-1-hover); }
 button:active { transform: scale(0.97); }
 button:focus-visible { border-radius: var(--radius-control); }
 button[aria-disabled="true"] { background: var(--text-2); cursor: progress; }
-.form-error { color: var(--danger); font-weight: 500; }
+.form-error { color: var(--danger-text); font-weight: 500; }
 .form-error:not(:empty) { margin-top: 12px; }
 .note { margin-top: 12px; font-size: 1rem; color: var(--text-2); }
 
@@ -110,7 +130,7 @@ button[aria-disabled="true"] { background: var(--text-2); cursor: progress; }
   animation: arrive var(--dur-ui) var(--ease-out);
 }
 .verdict[data-verdict="safe"] { background: var(--safe); }
-.verdict[data-verdict="suspicious"] { background: var(--caution); color: var(--text-1); }
+.verdict[data-verdict="suspicious"] { background: var(--caution); color: var(--on-marker); }
 .verdict h2 { font-size: clamp(3rem, 19vw, 9rem); font-stretch: 75%; line-height: 0.86; }
 .verdict h2:focus { outline: none; }
 .verdict-side { display: grid; gap: 8px; font-size: 1.25rem; line-height: 1.4; }
@@ -143,7 +163,7 @@ button[aria-disabled="true"] { background: var(--text-2); cursor: progress; }
 .text { display: block; overflow-wrap: anywhere; }
 .anatomy small { display: block; margin-top: 8px; padding-right: 16px; font-size: 1rem; font-stretch: 100%; line-height: 1.4; letter-spacing: 0; color: var(--text-2); }
 .owner { color: var(--text-1); }
-.owner .text { position: relative; isolation: isolate; padding-inline: 0.06em; }
+.owner .text { color: var(--on-marker); position: relative; isolation: isolate; padding-inline: 0.06em; }
 .owner .text::before {
   content: '';
   position: absolute;
@@ -167,7 +187,7 @@ button[aria-disabled="true"] { background: var(--text-2); cursor: progress; }
 .rows > div { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 4px 24px; padding-block: 16px; border-top: 1px solid var(--hairline); }
 .rows dt { font-weight: 500; }
 .rows dd { max-width: 65ch; color: var(--text-2); overflow-wrap: anywhere; }
-.rows .bad dd { color: var(--danger); font-weight: 500; }
+.rows .bad dd { color: var(--danger-text); font-weight: 500; }
 .sheet .rows { margin-top: 32px; margin-bottom: -16px; }
 
 .split { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 24px 48px; padding-top: clamp(64px, 9vw, 112px); }
@@ -185,9 +205,17 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8p
   form, .verdict, .split { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 40rem) {
+  .bar nav { order: 1; width: 100%; }
   .rows > div { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
   .verdict { animation: none; }
   button, .marked .owner .text::before { transition: none; }
 }
+@media (scripting: none) {
+  .theme { display: none; }
+}
+
+/* theme.js draws the ink, so the browser's own cross-fade is off. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+:root[data-theme="light"]::view-transition-old(root) { z-index: 1; }

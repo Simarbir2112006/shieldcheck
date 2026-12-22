@@ -9,6 +9,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/anek-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
+<script src="theme.js"></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -19,6 +20,12 @@
     <a href="#checks">How it decides</a>
     <a href="#clicked">Already clicked?</a>
   </nav>
+  <button id="themeBtn" class="theme" type="button" aria-label="Dark mode" aria-pressed="false">
+    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path class="moon" d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/>
+      <path class="sun" d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>
+    </svg>
+  </button>
 </header>
 
 <main>
@@ -65,8 +72,8 @@
     <div>
       <p>Every link goes through the first three checks. The fourth runs when you paste the message too. If a check fails to answer, the result says so.</p>
       <dl class="rows">
-        <div><dt>VirusTotal</dt><dd>Asks dozens of security engines whether they have reported the link.</dd></div>
-        <div><dt>Google Safe Browsing</dt><dd>Looks for the link on Google’s list of dangerous sites. A match is always marked dangerous.</dd></div>
+        <div><dt>VirusTotal</dt><dd>Asks dozens of security engines, including Google Safe Browsing, whether they have reported the link.</dd></div>
+        <div><dt>Cloudflare</dt><dd>Checks whether Cloudflare blocks the site for phishing or harmful software. A blocked site is always marked dangerous.</dd></div>
         <div><dt>Shape of the link</dt><dd>A model trained on reported phishing links looks for familiar patterns. It can be wrong about ordinary links, so it never marks one dangerous alone.</dd></div>
         <div><dt>Wording of the message</dt><dd>Google Gemini reads the message for pressure, requests for OTPs and people pretending to be a bank or the GST office.</dd></div>
       </dl>
@@ -86,7 +93,7 @@
   <section class="wrap split" id="privacy">
     <h2>What happens to what you paste</h2>
     <div class="prose">
-      <p>The link goes to VirusTotal and Google. VirusTotal shares links with security researchers, so never paste a private one, such as a password reset.</p>
+      <p>The link goes to VirusTotal, and the site name goes to Cloudflare. VirusTotal shares links with security researchers, so never paste a private one, such as a password reset.</p>
       <p>The message goes to Google Gemini, and Google may use it to improve its products. ShieldCheck does not store it.</p>
       <p>ShieldCheck logs the result and the link, without anything after the question mark.</p>
     </div>
