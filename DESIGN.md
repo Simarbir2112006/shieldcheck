@@ -20,6 +20,10 @@ They live in `:root` (light) and `:root[data-theme="dark"]` in `frontend/styles.
 
 Type is one self-hosted family, Anek Latin, at weights 400 and 500. Its condensed width is for the verdict and the link. Everything else is normal width, sentence case, 16px or larger.
 
+## Logo
+
+A shield split by the slash of a web address: what comes before the slash is who you are dealing with. The yellow half is the marker, the other half takes the text colour. `favicon.svg` puts it on an ink tile with a wider slash so it survives 16px. Keep the slash at 15 degrees and clear space of half the shield's width.
+
 ## Dark mode
 
 - An inky blue-black, never pure black. The sheet is lighter than the page. Marker and signal blocks are the same in both themes, so a verdict always looks the same.

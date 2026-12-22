@@ -75,6 +75,7 @@ a:hover { text-decoration-thickness: 2px; }
 .bar nav a { text-decoration: none; }
 .bar nav a:hover { text-decoration: underline; }
 .wordmark { gap: 8px; font-size: 1.25rem; font-weight: 500; text-decoration: none; }
+.mark-owner { fill: var(--marker); }
 .theme { display: grid; place-items: center; width: 44px; min-height: 44px; margin-right: -8px; padding: 0; background: none; color: inherit; }
 .theme:hover { background: none; }
 @media (hover: hover) { .theme:hover { background: var(--hairline); } }
