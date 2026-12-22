@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,8 @@ SAFE_BROWSING_API_KEY = os.getenv("SAFE_BROWSING_API_KEY")
 
 VT_BASE_URL = "https://www.virustotal.com/api/v3"
 SAFE_BROWSING_URL = "https://safebrowsing.googleapis.com/v4/threatMatches:find"
+
+logger = logging.getLogger(__name__)
 
 _POLL_ATTEMPTS = 3
 _POLL_DELAY_SECONDS = 2
@@ -73,11 +76,13 @@ async def check_virustotal(url: str) -> dict[str, Any]:
                 "vt_cached": vt_cached,
             }
     except Exception as e:
+        # Never return or log the raw error. It can hold request details.
+        logger.warning("VirusTotal check failed: %s", type(e).__name__)
         return {
             "vt_score": 0.0,
             "vt_malicious": 0,
             "vt_total": 0,
-            "vt_error": str(e),
+            "vt_error": "unavailable",
         }
 
 
@@ -115,4 +120,6 @@ async def check_safe_browsing(url: str) -> dict[str, Any]:
             return {"sb_flagged": True, "sb_threat_type": matches[0].get("threatType")}
         return {"sb_flagged": False, "sb_threat_type": None}
     except Exception as e:
-        return {"sb_flagged": False, "sb_error": str(e)}
+        # The raw error can contain the request URL, and that holds the API key.
+        logger.warning("Safe Browsing check failed: %s", type(e).__name__)
+        return {"sb_flagged": False, "sb_error": "unavailable"}

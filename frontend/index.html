@@ -181,6 +181,12 @@
     margin-bottom: 8px;
   }
 
+  .waiting {
+    font-size: 14px;
+    color: var(--muted-grey);
+    margin: 12px 0 0;
+  }
+
   .signal-row {
     font-family: 'Inter', sans-serif;
     font-size: 14px;
@@ -212,19 +218,20 @@
 </header>
 
 <main>
-  <label for="urlInput">URL to scan</label>
+  <label for="urlInput">Link to check</label>
   <input type="text" id="urlInput" placeholder="https://...">
 
   <label for="emailInput">Email text<span class="optional">(optional)</span></label>
   <textarea id="emailInput" rows="5" placeholder="Paste the suspicious email here..."></textarea>
 
-  <button id="scanBtn">Scan</button>
+  <button id="scanBtn">Check it</button>
 
   <div id="progressWrap"><div id="progressBar"></div></div>
+  <p id="waiting" class="waiting" role="status" hidden></p>
 
-  <div id="errorBox"></div>
+  <div id="errorBox" role="alert"></div>
 
-  <div id="result"></div>
+  <div id="result" aria-live="polite"></div>
 </main>
 
 <script>
@@ -240,12 +247,12 @@
 
   const VERDICT_META = {
     safe:       { color: '#1E7E34', emoji: '✅', label: 'Looks Safe' },
-    suspicious: { color: '#F5A623', emoji: '⚠️', label: 'Suspicious' },
+    suspicious: { color: '#F5A623', ink: '#1A1A1A', emoji: '⚠️', label: 'Suspicious' },
     dangerous:  { color: '#C0392B', emoji: '🚨', label: 'Dangerous' },
   };
 
   const FOOTER_TEXT = {
-    safe: "No action needed. This looks legitimate.",
+    safe: "Nothing stood out. If you didn't expect this link, ask the sender before you open it.",
     suspicious: "Don't share personal info. Verify the sender directly.",
     dangerous: "Do not click this link or reply to this email.",
   };
@@ -258,9 +265,19 @@
     void progressBar.offsetWidth;
     progressBar.style.transition = 'width 3s linear';
     progressBar.style.width = '95%';
+    // The free server sleeps when nobody uses it.
+    waitTimer = setTimeout(() => {
+      waiting.textContent = 'Still working. The scanner sleeps when nobody uses it, and waking it can take over a minute.';
+      waiting.hidden = false;
+    }, 6000);
   }
 
+  const waiting = document.getElementById('waiting');
+  let waitTimer = 0;
+
   function hideProgress() {
+    clearTimeout(waitTimer);
+    waiting.hidden = true;
     progressWrap.style.display = 'none';
     progressBar.style.transition = 'none';
     progressBar.style.width = '0%';
@@ -282,11 +299,71 @@
     return div.innerHTML;
   }
 
+  const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+  // One plain sentence for each thing the model looks at.
+  // v is the measured value. risky is true when it pushed the score up.
+  const EXPLAIN = {
+    url_length: v => `The link is ${count(v, 'character', 'characters')} long.`,
+    num_dots: v => `The link has ${count(v, 'dot', 'dots')} in it.`,
+    num_hyphens: v => v ? `The link has ${count(v, 'hyphen', 'hyphens')} in it.` : 'The link has no hyphens.',
+    num_at: v => v ? 'The link has an @ sign, which can hide where it really goes.' : 'The link has no @ sign hiding where it goes.',
+    num_slash: v => `The link has ${count(v, 'slash', 'slashes')} in it.`,
+    num_question: v => v ? 'The link carries extra information after a question mark.' : 'The link carries no extra information after a question mark.',
+    num_equals: v => v ? `The link passes along ${count(v, 'extra value', 'extra values')}.` : 'The link passes along no extra values.',
+    num_underscores: v => v ? `The link has ${count(v, 'underscore', 'underscores')} in it.` : 'The link has no underscores.',
+    has_ip_address: v => v ? 'The link uses a bare number instead of a website name.' : 'The link uses a proper website name, not a bare number.',
+    https_present: (v, risky) => {
+      if (!v) return 'The link does not ask for a secure connection (https).';
+      return risky ? 'The link uses a secure connection (https), but scam sites often do too.' : 'The link uses a secure connection (https).';
+    },
+    domain_entropy: (v, risky) => risky ? 'The mix of letters in the website name looks unusual.' : 'The website name looks ordinary, not a random jumble.',
+    subdomain_count: v => v ? `There ${v === 1 ? 'is 1 extra part' : `are ${v} extra parts`} in front of the website name.` : 'There is nothing in front of the website name, not even www.',
+    tld_suspicious: v => v ? 'The website name has an ending that scammers often use.' : 'The website name does not have an ending known for scams.',
+    levenshtein_min: v => {
+      if (v === 0) return 'The website name matches a well-known brand. Check that the whole address is right.';
+      if (v <= 2) return `The website name is ${count(v, 'letter', 'letters')} away from a well-known brand.`;
+      return 'The website name is not a near-copy of the brands we compare with.';
+    },
+  };
+
+  const EMAIL_SIGNS = {
+    urgent_language: 'It pressures you to act fast.',
+    sender_spoofing: "The sender's name doesn't match their email address.",
+    credential_request: 'It asks for a password, a code or a card number.',
+    payment_urgency: 'It pushes you to pay quickly.',
+    suspicious_link: "A link in it doesn't match who it claims to be from.",
+    generic_greeting: "It doesn't use your name.",
+    prize_scam: 'It offers a prize or a gift.',
+    impersonation: 'It pretends to be a company or an office.',
+  };
+
+  const GOOGLE_THREATS = {
+    MALWARE: 'Google lists this link for harmful software.',
+    SOCIAL_ENGINEERING: 'Google lists this link for tricking people into giving away information.',
+    UNWANTED_SOFTWARE: 'Google lists this link for unwanted software.',
+    POTENTIALLY_HARMFUL_APPLICATION: 'Google lists this link for a harmful app.',
+  };
+
+  // The API describes a signal as "num_slash (lowers risk, value=2)".
+  function readSignal(sig, features) {
+    const match = /^(\w+) \((raises|lowers) risk/.exec(sig);
+    if (!match || !Object.hasOwn(EXPLAIN, match[1]) || !(match[1] in features)) return null;
+    const risky = match[2] === 'raises';
+    return { risky, text: EXPLAIN[match[1]](features[match[1]], risky) };
+  }
+
+  function section(title, lines) {
+    if (!lines.length) return '';
+    return `<div class="section-title">${title}</div>` +
+      lines.map(line => `<div class="signal-row">· ${escapeHtml(line)}</div>`).join('');
+  }
+
   function renderResult(data) {
     const meta = VERDICT_META[data.verdict] || VERDICT_META.safe;
     let html = '';
 
-    html += `<div class="verdict-banner" style="background:${meta.color}">`;
+    html += `<div class="verdict-banner" style="background:${meta.color};color:${meta.ink || '#FFFFFF'}">`;
     html += `<div class="verdict-line1">${meta.emoji} ${meta.label}</div>`;
     html += `<div class="verdict-line2">Risk Score: ${Math.round(data.score)} / 100</div>`;
     html += `</div>`;
@@ -295,39 +372,43 @@
       html += `<div class="detection-note">ℹ️ ${escapeHtml(data.detection_note)}</div>`;
     }
 
-    html += `<div class="section-title">What we found</div>`;
-
     const signals = data.signals || {};
 
-    const heuristics = signals.heuristics;
-    if (heuristics && Array.isArray(heuristics.top_signals) && heuristics.top_signals.length) {
-      heuristics.top_signals.forEach(sig => {
-        html += `<div class="signal-row">· ${escapeHtml(sig)}</div>`;
-      });
+    // Outside lists of known bad links come first. They are the easiest to trust.
+    const vt = signals.virustotal || {};
+    const sb = signals.safe_browsing || {};
+    const lists = [];
+    if (vt.vt_total > 0) {
+      lists.push(vt.vt_malicious > 0
+        ? `${vt.vt_malicious} of ${vt.vt_total} security checkers on VirusTotal flagged this link.`
+        : `None of the ${vt.vt_total} security checkers on VirusTotal flagged this link.`);
+    } else {
+      lists.push('VirusTotal had no result, so that check is missing.');
     }
-
-    const vt = signals.virustotal;
-    if (vt && vt.vt_total > 0) {
-      const color = vt.vt_malicious > 0 ? VERDICT_META.dangerous.color : VERDICT_META.safe.color;
-      html += `<div class="signal-row">VirusTotal: <span style="color:${color}">${vt.vt_malicious}</span> of ${vt.vt_total} engines flagged this</div>`;
+    if (sb.sb_flagged) {
+      lists.push(GOOGLE_THREATS[sb.sb_threat_type] || 'Google lists this link as dangerous.');
+    } else if (sb.sb_error) {
+      lists.push('Google did not answer, so that check is missing.');
+    } else {
+      lists.push("Google's list of dangerous sites does not include this link.");
     }
-
-    const sb = signals.safe_browsing;
-    if (sb && sb.sb_flagged) {
-      html += `<div class="signal-row" style="color:${VERDICT_META.dangerous.color}">Google Safe Browsing: ${escapeHtml(sb.sb_threat_type)}</div>`;
-    }
+    html += section('Known bad links', lists);
 
     const llm = signals.llm;
     if (llm) {
-      if (llm.llm_summary) {
-        html += `<div class="llm-summary">${escapeHtml(llm.llm_summary)}</div>`;
-      }
-      if (Array.isArray(llm.llm_signals)) {
-        llm.llm_signals.forEach(sig => {
-          html += `<div class="signal-row">· ${escapeHtml(sig)}</div>`;
-        });
-      }
+      html += section('The email', [
+        llm.llm_summary === 'Analysis unavailable.' ? 'The email check did not run this time.' : llm.llm_summary,
+        ...(Array.isArray(llm.llm_signals) ? llm.llm_signals : [])
+          .map(sig => EMAIL_SIGNS[sig] || String(sig).replace(/_/g, ' ')),
+      ].filter(Boolean));
     }
+
+    const heuristics = signals.heuristics || {};
+    const read = (heuristics.top_signals || [])
+      .map(sig => readSignal(sig, heuristics.features || {}))
+      .filter(Boolean);
+    html += section('What made the link look riskier', read.filter(r => r.risky).map(r => r.text));
+    html += section('What made the link look safer', read.filter(r => !r.risky).map(r => r.text));
 
     html += `<div class="footer-line">${FOOTER_TEXT[data.verdict] || ''}</div>`;
 
@@ -338,7 +419,7 @@
   async function runScan() {
     const url = urlInput.value.trim();
     if (!url) {
-      showError('Please enter a URL to scan.');
+      showError('Paste a link first.');
       return;
     }
     clearError();
@@ -359,10 +440,10 @@
       });
 
       if (!resp.ok) {
-        let message = `Scan failed (HTTP ${resp.status}).`;
+        let message = `The check failed (error ${resp.status}). Try again in a minute.`;
         try {
           const errData = await resp.json();
-          message = errData.detail ? JSON.stringify(errData.detail) : message;
+          if (typeof errData.detail === 'string') message = errData.detail;
         } catch (e) { /* body wasn't JSON; keep default message */ }
         throw new Error(message);
       }
@@ -373,7 +454,7 @@
     } catch (err) {
       hideProgress();
       if (err instanceof TypeError) {
-        showError('Could not reach scanner — is the backend running?');
+        showError('The scanner did not answer. Wait a minute and try again.');
       } else {
         showError(err.message || 'Something went wrong.');
       }

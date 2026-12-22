@@ -158,7 +158,7 @@ cd backend
 pytest tests/ -v
 ```
 
-7 tests covering: URL heuristics, VirusTotal response parsing, Safe Browsing flagging, LLM phishing detection, end-to-end pipeline scoring, both calibration floor rules, and CSV scan logger output.
+8 tests covering: URL heuristics, API keys staying out of error responses, VirusTotal response parsing, Safe Browsing flagging, LLM phishing detection, end-to-end pipeline scoring, both calibration floor rules, and CSV scan logger output.
 
 ## Environment Variables
 
@@ -166,13 +166,13 @@ See `.env.example` for required keys:
 
 | Variable | Where to get it |
 |---|---|
-| `VT_API_KEY` | [virustotal.com](https://www.virustotal.com) (free tier, 500 req/day) |
+| `VIRUSTOTAL_API_KEY` | [virustotal.com](https://www.virustotal.com) (free tier, 500 req/day) |
 | `GOOGLE_AI_STUDIO_KEY` | [aistudio.google.com](https://aistudio.google.com) (free tier) |
 | `SAFE_BROWSING_API_KEY` | [Google Cloud Console](https://console.cloud.google.com) (free) |
 
 ## Deployment
 
-- **Backend:** Render (free tier): spins down after 15 min inactivity; first request after cold start takes ~30s
+- **Backend:** Render (free tier): spins down after 15 min inactivity; the first request after that can take over a minute
 - **Frontend:** Vercel (free tier): always on, globally distributed
 
 ## License
